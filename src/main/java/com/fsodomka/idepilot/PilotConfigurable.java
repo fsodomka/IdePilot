@@ -1,5 +1,7 @@
 package com.fsodomka.idepilot;
 
+import com.fsodomka.idepilot.calllog.CallLog;
+import com.fsodomka.idepilot.calllog.CallsToolWindowFactory;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.ide.CopyPasteManager;
@@ -7,6 +9,7 @@ import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.JBIntSpinner;
+import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTextArea;
 import com.intellij.ui.components.JBTextField;
@@ -30,6 +33,7 @@ public final class PilotConfigurable implements Configurable {
 	private final JButton generate = new JButton("Generate");
 	private final JBTextArea command = new JBTextArea(3, 60);
 	private final JBIntSpinner port = new JBIntSpinner(PilotServer.DEFAULT_PORT, 1024, 65535);
+	private final JBCheckBox recordCalls = new JBCheckBox("Record and show tool calls");
 
 	@Override
 	public @Nls String getDisplayName() {
@@ -51,6 +55,10 @@ public final class PilotConfigurable implements Configurable {
 						+ "Without a token the server is off."))
 				.addLabeledComponent("Claude Code:", row(command, copy(command::getText)))
 				.addLabeledComponent("Port:", port)
+				.addComponent(recordCalls)
+				.addComponentToRightColumn(hint("Records the calls agents make, with their results and screenshots, in memory (the "
+						+ "last 200, gone when the IDE closes) and shows them in the IDE Pilot Calls tool window. Off by default. While that "
+						+ "window is open, an agent's text waits and snapshot searches also match the calls it lists."))
 				.addComponentFillVertically(new JPanel(), 0)
 				.getPanel();
 		return panel;
@@ -58,7 +66,7 @@ public final class PilotConfigurable implements Configurable {
 
 	@Override
 	public boolean isModified() {
-		return port.getNumber() != PilotSettings.port();
+		return port.getNumber() != PilotSettings.port() || recordCalls.isSelected() != CallLog.recording();
 	}
 
 	@Override
@@ -66,6 +74,8 @@ public final class PilotConfigurable implements Configurable {
 		if (!PilotSettings.portOverridden()) {
 			PilotSettings.setPort(port.getNumber());
 		}
+		CallLog.setRecording(recordCalls.isSelected());
+		CallsToolWindowFactory.setAvailable(recordCalls.isSelected());
 		ApplicationManager.getApplication().executeOnPooledThread(() -> {
 			PilotServer.restart();
 			show(PilotSettings.token());
@@ -75,6 +85,7 @@ public final class PilotConfigurable implements Configurable {
 	@Override
 	public void reset() {
 		port.setNumber(PilotSettings.port());
+		recordCalls.setSelected(CallLog.recording());
 		ApplicationManager.getApplication().executeOnPooledThread(() -> show(PilotSettings.token()));
 	}
 

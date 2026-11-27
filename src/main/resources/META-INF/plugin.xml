@@ -36,6 +36,9 @@
     </ul>
     <p>The server listens on localhost and needs a token: generate it in <b>Settings | Tools | IDE Pilot</b> and paste
     it into the agent's MCP settings.</p>
+    <p>To watch what an agent does, tick <b>Record and show tool calls</b> there (off by default): the <b>IDE Pilot
+    Calls</b> tool window lists the calls with their arguments, results and screenshots, new connections and rejected
+    requests, kept in memory only (the last 200), with Copy, Errors Only and Clear.</p>
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
@@ -47,6 +50,8 @@
     <extensions defaultExtensionNs="com.intellij">
         <applicationConfigurable parentId="tools" instance="com.fsodomka.idepilot.PilotConfigurable"
                                  id="com.fsodomka.idepilot" displayName="IDE Pilot"/>
+        <toolWindow id="IDE Pilot Calls" anchor="bottom" canCloseContents="false" icon="AllIcons.Toolwindows.ToolWindowMessages"
+                    factoryClass="com.fsodomka.idepilot.calllog.CallsToolWindowFactory"/>
         <notificationGroup id="IDE Pilot" displayType="BALLOON"/>
         <notificationGroup id="IDE Pilot security" displayType="BALLOON"/>
         <errorHandler implementation="com.intellij.diagnostic.JetBrainsMarketplaceErrorReportSubmitter"/>

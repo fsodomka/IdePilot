@@ -3,6 +3,8 @@
 **IDE Pilot MCP lets AI agents see and use your IDE's UI like a user:** read windows, dialogs and editors, click,
 type, run actions, and read consoles and test results.
 
+[![JetBrains Marketplace](https://img.shields.io/jetbrains/plugin/v/36016-ide-pilot-mcp.svg)](https://plugins.jetbrains.com/plugin/36016-ide-pilot-mcp)
+
 Playwright MCP for JetBrains IDEs: a Model Context Protocol (MCP) server inside IntelliJ IDEA, PyCharm, WebStorm,
 GoLand and other JetBrains IDEs, for Claude Code, Codex, Gemini CLI, Cursor and other agents. It reads windows,
 dialogs, tool windows, trees, tables and editors as a text tree with refs. It clicks, types, presses shortcuts and runs
@@ -58,6 +60,15 @@ return once handled, and actions after their `wait`; for what shows later, follo
    (`-PidePilotPort=...` for another).
 
 The server listens on localhost only, and every request needs the token, since `pilot_evaluate` runs code in the IDE.
+
+### Tool call log
+
+Tick **Record and show tool calls** in *Settings | Tools | IDE Pilot* (off by default) to see what agents do: the
+**IDE Pilot Calls** tool window lists tool calls with their arguments, results and screenshots, new connections and
+rejected requests (such as a wrong token). Calls are kept in memory only, the last 200, and are gone when the IDE closes.
+Select a call to read it, **Copy** puts its tool, arguments and result on the clipboard, **Errors Only** keeps the failed
+calls and rejected requests, and **Clear** empties the list. While the window is open, an agent's text waits and snapshot
+searches also match the calls it lists.
 
 ### Driving another plugin's sandbox
 

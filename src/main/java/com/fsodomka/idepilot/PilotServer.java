@@ -1,5 +1,6 @@
 package com.fsodomka.idepilot;
 
+import com.fsodomka.idepilot.calllog.CallLog;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
@@ -102,6 +103,9 @@ public final class PilotServer implements AppLifecycleListener {
 	private static void connected(JsonObject params) {
 		String client = clientName(params);
 		LOG.info("IDE Pilot MCP client connected: " + client);
+		JsonObject details = new JsonObject();
+		details.addProperty("client", client);
+		CallLog.INSTANCE.event("connected", false, details, client);
 		if (announced.add(client)) {
 			notify(INFO_GROUP, client + " connected", NotificationType.INFORMATION);
 		}
@@ -139,6 +143,39 @@ public final class PilotServer implements AppLifecycleListener {
 			content = takeRejected(now);
 		}
 		warnRejected(content);
+	}
+
+	/**
+	 * Adds the rejected request to the call log, if it records: what was asked and by what, and whether the token was
+	 * missing or wrong; never the token. The User-Agent is the sender's own text, so it is cut short.
+	 */
+	private static void logRejected(HttpExchange exchange) {
+		if (!CallLog.recording()) {
+			return;
+		}
+		InetAddress from = exchange.getRemoteAddress().getAddress();
+		JsonObject details = rejectedDetails(exchange.getRequestHeaders().getFirst("Authorization"), exchange.getRequestMethod(),
+				exchange.getRequestURI().getPath(), exchange.getRequestHeaders().getFirst("User-Agent"), from == null ? null : from.getHostAddress());
+		CallLog.INSTANCE.event("rejected", true, details, rejectedMessage(details));
+	}
+
+	/** What the call log keeps of a rejected request: never the token, only whether it was missing; the User-Agent is cut short. */
+	static JsonObject rejectedDetails(String authorization, String method, String path, String userAgent, String from) {
+		JsonObject details = new JsonObject();
+		details.addProperty("reason", authorization == null ? "no Authorization header" : "wrong token");
+		details.addProperty("request", method + " " + path);
+		if (userAgent != null) {
+			details.addProperty("userAgent", userAgent.length() > 100 ? userAgent.substring(0, 100) + "…" : userAgent);
+		}
+		if (from != null) {
+			details.addProperty("from", from);
+		}
+		return details;
+	}
+
+	static String rejectedMessage(JsonObject details) {
+		String agent = details.has("userAgent") ? ", " + details.get("userAgent").getAsString() : "";
+		return details.get("reason").getAsString() + ": " + details.get("request").getAsString() + agent;
 	}
 
 	/** Reports the rejections counted during the quiet interval, if any. */
@@ -186,6 +223,7 @@ public final class PilotServer implements AppLifecycleListener {
 		try (exchange) {
 			if (!authorized(exchange.getRequestHeaders().getFirst("Authorization"), token)) {
 				rejected();
+				logRejected(exchange);
 				exchange.sendResponseHeaders(401, -1);
 				return;
 			}

@@ -1,11 +1,14 @@
 package com.fsodomka.idepilot;
 
+import com.fsodomka.idepilot.calllog.CallLog;
 import com.fsodomka.idepilot.memory.DebuggeeMemory;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.intellij.openapi.diagnostic.Logger;
 
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Set;
@@ -262,6 +265,53 @@ final class PilotTools {
 	}
 
 	static JsonObject call(String name, JsonObject arguments) {
+		long logged = CallLog.INSTANCE.begin(name, arguments);
+		JsonObject result = null;
+		try {
+			result = execute(name, arguments);
+			return result;
+		} finally {
+			logResult(logged, result);
+		}
+	}
+
+	/** Completes the call log entry {@code logged} with what {@code result} holds; a null result is a call that threw. */
+	private static void logResult(long logged, JsonObject result) {
+		if (logged == 0) {
+			return;
+		}
+		// the log only observes: whatever goes wrong here must not replace the call's own result
+		try {
+			List<byte[]> images = new ArrayList<>();
+			String text = resultText(result, images);
+			CallLog.INSTANCE.end(logged, result == null || result.get("isError").getAsBoolean(), text, images);
+		} catch (RuntimeException e) {
+			LOG.warn("Could not record the call's result in the call log", e);
+			CallLog.INSTANCE.end(logged, true, "The result could not be recorded, see idea.log", List.of());
+		}
+	}
+
+	/**
+	 * The text of {@code result}'s content, with its images decoded into {@code images}; a null result is a call that
+	 * threw.
+	 */
+	static String resultText(JsonObject result, List<byte[]> images) {
+		if (result == null) {
+			return "Failed with an unexpected error, see idea.log";
+		}
+		StringBuilder text = new StringBuilder();
+		for (JsonElement item : result.getAsJsonArray("content")) {
+			JsonObject content = item.getAsJsonObject();
+			if ("image".equals(content.get("type").getAsString())) {
+				images.add(Base64.getDecoder().decode(content.get("data").getAsString()));
+			} else {
+				text.append(content.get("text").getAsString());
+			}
+		}
+		return text.toString();
+	}
+
+	private static JsonObject execute(String name, JsonObject arguments) {
 		String text;
 		boolean error = false;
 		JsonArray contents = new JsonArray();

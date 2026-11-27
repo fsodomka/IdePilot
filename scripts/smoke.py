@@ -139,6 +139,19 @@ def project_window_ref(client, project):
     return ref_of(full_snapshot(client), r'^- window "' + re.escape(os.path.basename(project)))
 
 
+CALLS_WINDOW = "IDE Pilot Calls"
+
+
+def set_recording(client, on):
+    """Turns the call log's recording and its tool window on or off, as the setting does; returns whether it was on."""
+    flag = "true" if on else "false"
+    return client.text("pilot_evaluate", script=f"""
+        def was = com.fsodomka.idepilot.calllog.CallLog.recording()
+        com.fsodomka.idepilot.calllog.CallLog.setRecording({flag})
+        com.fsodomka.idepilot.calllog.CallsToolWindowFactory.setAvailable({flag})
+        was""").strip() == "true"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--url", default="http://127.0.0.1:63400/mcp")
@@ -194,6 +207,9 @@ def main():
     settings = "com.intellij.ide.GeneralSettings.getInstance()"
     previous = client.text("pilot_evaluate", script=f"def s = {settings}; def p = s.confirmOpenNewProject; "
                            "s.confirmOpenNewProject = com.intellij.ide.GeneralSettings.OPEN_PROJECT_NEW_WINDOW; p")
+    # the call log window lists every call's arguments, so with it open a text wait or search matches the log's own
+    # rows: run with recording off, as by default, and restore the sandbox's setting at the end
+    recording = set_recording(client, False)
     try:
         run_in_project(client, project)
     except AssertionError:
@@ -205,6 +221,7 @@ def main():
         if window:
             client.call("pilot_action", id="CloseProject", ref=window)
         client.call("pilot_evaluate", script=f"{settings}.confirmOpenNewProject = {int(previous.strip())}")
+        set_recording(client, recording)
     # CloseProject returns at once, and on Windows the IDE holds the project's files open until it has closed
     poll(lambda: project_window_ref(client, project), lambda ref: not ref, tries=150)
     poll(lambda: shutil.rmtree(project, ignore_errors=True) or os.path.exists(project), lambda left: not left)
@@ -226,7 +243,7 @@ def run_in_project(client, project):
              test_hover, test_drag_tabs, test_editor, test_synchronize, test_compose, test_scroll, test_hold_release,
              test_type_newline, test_window, test_snapshot_classes, test_tool_window_and_settings, test_screenshot,
              test_log, test_consoles, test_log_tests, test_settings, test_table, test_click_process_mouse_event, test_popup_checked, test_settled, test_tasks,
-             test_terminal, test_memory_path, test_memory_growth, test_no_ide_errors)
+             test_terminal, test_memory_path, test_memory_growth, test_call_log, test_no_ide_errors)
     # stops at the first failure, since the tests after it would fail on the state it left
     for i, test in enumerate(tests):
         start = time.monotonic()
@@ -1370,6 +1387,68 @@ def test_memory_growth(client, project):
             null""")
         poll(lambda: client.text("pilot_log", sessions=True, session=prefix), lambda text: "running" not in text)
         shutil.rmtree(source_dir, ignore_errors=True)
+
+
+def test_call_log(client, project):
+    log = "com.fsodomka.idepilot.calllog.CallLog.INSTANCE"
+
+    def set_button(name, on):
+        """Sets the call log's toggle button; the panel outlives the setting, so an earlier run's choice may still hold."""
+        line = next((l for l in full_snapshot(client, find=name).splitlines() if f'push button "{name}"' in l), None)
+        assert line, f"no {name} button in the call log"
+        if ("(on)" in line) != on:
+            client.call("pilot_click", ref=ref_of(line, name))
+
+    step("call log: nothing is recorded and no tool window shows while the setting is off")
+    client.call("pilot_evaluate", script=f"{log}.clear()")
+    client.call("pilot_log", lines=1)
+    assert client.text("pilot_evaluate", script=f"{log}.snapshot().size()").strip() == "0"
+    assert f'push button "{CALLS_WINDOW}"' not in full_snapshot(client)
+    try:
+        step("call log: calls are listed, a failure and a screenshot are kept")
+        set_recording(client, True)
+        client.call("pilot_log", lines=1)
+        client.fail("pilot_click", ref="e999999")
+        client.call("pilot_screenshot", window=os.path.basename(project))
+        # a login is an initialize with the token, a rejected one a request without it; the same rejection twice in a row
+        # is one record, counted
+        for _ in range(2):
+            try:
+                Client(client.url, "smoke-secret-xyz").rpc("ping")
+            except urllib.error.HTTPError as e:
+                assert e.code == 401, e.code
+            else:
+                raise AssertionError("a wrong token was accepted")
+        client.rpc("initialize", {"protocolVersion": "2025-06-18", "clientInfo": {"name": "idepilot-smoke-log", "version": "1.0"}})
+        stripe = ref_of(full_snapshot(client), f'push button "{CALLS_WINDOW}"')
+        assert stripe, "no stripe button for the call log's tool window while recording"
+        client.call("pilot_click", ref=stripe, wait=1)
+        set_button("Follow", True)
+        set_button("Errors Only", False)
+        rows = [line for line in full_snapshot(client, find="listitem", allRows=True).splitlines() if "listitem" in line]
+        assert re.search(r'listitem "[\d:]+ pilot_click e999999 \d+ ms"', "\n".join(rows)), rows
+        assert re.search(r'listitem "[\d:]+ pilot_log ', "\n".join(rows)), rows
+        assert re.search(r'listitem "[\d:]+ rejected wrong token: POST /mcp', "\n".join(rows)), rows
+        assert re.search(r'listitem "[\d:]+ connected idepilot-smoke-log 1\.0\b', "\n".join(rows)), rows
+        assert "(selected)" in rows[0], f"Follow does not keep the newest call selected: {rows[0]}"
+        kept = client.text("pilot_evaluate", script=f"{log}.snapshot().findAll {{ it.tool() in ['pilot_click', 'pilot_screenshot', "
+                           "'rejected', 'connected'] }.collect { it.tool() + ':' + it.state() + ':' + (it.event() ? it.count() : it.images().size()) }"
+                           ".join(',')")
+        assert "pilot_click:ERROR:0" in kept and "pilot_screenshot:OK:1" in kept, kept
+        assert "rejected:ERROR:2" in kept and "connected:OK:1" in kept, kept
+        # the rejected token is never kept (built apart, so this script's own record does not contain it whole)
+        leaked = client.text("pilot_evaluate", script=f"{log}.snapshot().any {{ it.toString().contains('smoke-secret-' + 'xyz') }}")
+        assert leaked.strip() == "false", "a rejected request's token was recorded"
+
+        step("call log: Errors Only keeps the failed calls and the rejected requests")
+        set_button("Errors Only", True)
+        names = re.findall(r'listitem "[\d:]+ (\w+)', full_snapshot(client, find="listitem", allRows=True))
+        set_button("Errors Only", False)
+        assert sorted(names) == ["pilot_click", "rejected"], names
+    finally:
+        set_recording(client, False)
+        client.call("pilot_evaluate", script=f"{log}.clear()")
+    assert f'push button "{CALLS_WINDOW}"' not in full_snapshot(client), "the tool window stays available with recording off"
 
 
 def test_no_ide_errors(client, project):
